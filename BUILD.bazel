@@ -1,0 +1,9 @@
+exports_files(
+    ["MODULE.bazel"],
+    visibility = ["//crates/llama:__pkg__"],
+)
+
+exports_files([
+    "Cargo.toml",
+    "rustfmt.toml",
+])

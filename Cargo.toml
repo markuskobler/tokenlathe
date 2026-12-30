@@ -1,0 +1,12 @@
+# Lists crates and their dependencies. Bazel reads them from here and does the building.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"

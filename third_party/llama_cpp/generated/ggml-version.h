@@ -1,0 +1,8 @@
+#pragma once
+
+#define GGML_VERSION "1.3.0"
+#define GGML_COMMIT  "7b923e60af99239b876f33c192b736623ab573cf"
+
+#define GGML_VERSION_MAJOR (1)
+#define GGML_VERSION_MINOR (3)
+#define GGML_VERSION_PATCH (0)

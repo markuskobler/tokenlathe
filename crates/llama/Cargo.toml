@@ -1,0 +1,12 @@
+[package]
+name = "tokenlathe-llama"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[features]
+cuda = []
+metal = []
+
+[lints]
+workspace = true

@@ -1,0 +1,48 @@
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+exports_files(
+    ["generated/bindings.rs"],
+    visibility = ["//crates/llama:__pkg__"],
+)
+
+exports_files([
+    "embed_metal.sh",
+    "generated/sources.bzl",
+    "llama_cpp.BUILD.bazel",
+])
+
+# The Metal backend, which is only ever built for macOS.
+bool_flag(
+    name = "metal",
+    build_setting_default = True,
+)
+
+# The CUDA backend. Choose GPUs with --@rules_cuda//cuda:archs.
+bool_flag(
+    name = "cuda",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "metal_enabled",
+    constraint_values = ["@platforms//os:macos"],
+    flag_values = {":metal": "True"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "cuda_enabled",
+    flag_values = {":cuda": "True"},
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "version_headers",
+    hdrs = [
+        "generated/ggml-version.h",
+        "generated/llama-version.h",
+    ],
+    includes = ["generated"],
+    visibility = ["@llama_cpp//:__pkg__"],
+)

@@ -1,0 +1,56 @@
+load("@crates//:defs.bzl", "all_crate_deps", "crate_edition")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+# Rust declarations for llama.h, which crates/xtask generates with bindgen.
+rust_library(
+    name = "llama_sys",
+    srcs = ["//third_party/llama_cpp:generated/bindings.rs"],
+    edition = crate_edition(),
+    link_deps = ["@llama_cpp//:llama"],
+    # Generated code is not formatted or linted.
+    tags = [
+        "noclippy",
+        "norustfmt",
+    ],
+)
+
+rust_test(
+    name = "backends_test",
+    size = "small",
+    srcs = ["tests/backends_test.rs"],
+    compile_data = ["//:MODULE.bazel"],
+    crate_features = select({
+        "//third_party/llama_cpp:cuda_enabled": ["cuda"],
+        "//third_party/llama_cpp:metal_enabled": ["metal"],
+        "//conditions:default": [],
+    }),
+    edition = crate_edition(),
+    link_deps = ["@llama_cpp//:llama"],
+    lint_config = ":lints",
+    rustc_env = {"MODULE_BAZEL": "$(execpath //:MODULE.bazel)"},
+    deps = all_crate_deps(
+        normal = True,
+        normal_dev = True,
+    ),
+)
+
+# Downloads a 640 MB model, so it only runs when named.
+cc_test(
+    name = "generate_test",
+    size = "small",
+    srcs = ["tests/generate_test.cc"],
+    args = ["$(rootpath @qwen3_0_6b//file)"],
+    cxxopts = ["-std=c++17"],
+    data = ["@qwen3_0_6b//file"],
+    linkstatic = True,
+    tags = ["manual"],
+    deps = ["@llama_cpp//:llama"],
+)

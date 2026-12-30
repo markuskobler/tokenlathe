@@ -1,0 +1,78 @@
+module(name = "tokenlathe")
+
+# Register the Objective-C capable Apple toolchain before rules_cc.
+bazel_dep(name = "apple_support", version = "2.14.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "llvm", version = "0.8.28")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.31")
+bazel_dep(name = "rules_cuda", version = "0.4.0")
+bazel_dep(name = "rules_rust", version = "0.76.2")
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    extra_target_triples = ["x86_64-unknown-linux-gnu"],
+    versions = ["1.101.0"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")
+
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.from_cargo(
+    name = "crates",
+    cargo_lockfile = "//:Cargo.lock",
+    # List every crate. Bazel ignores dependency changes in any that are missing.
+    manifests = [
+        "//:Cargo.toml",
+        "//crates/llama:Cargo.toml",
+        "//crates/xtask:Cargo.toml",
+    ],
+)
+use_repo(crate, "crates")
+
+# Cross-compiles from a Mac to Linux, and builds natively on x86-64 Linux.
+# Other native builds use the host's compiler.
+llvm = use_extension("@llvm//extensions:toolchain.bzl", "toolchain")
+llvm.exec(
+    arch = "aarch64",
+    os = "macos",
+)
+llvm.exec(
+    arch = "x86_64",
+    os = "linux",
+)
+llvm.target(
+    arch = "x86_64",
+    os = "linux",
+)
+use_repo(llvm, "llvm_toolchains")
+
+register_toolchains("@llvm_toolchains//:all")
+
+# Without a chosen toolkit, rules_cuda looks for a local one.
+cuda = use_extension("@rules_cuda//cuda:extensions.bzl", "toolchain")
+use_repo(cuda, "cuda")
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+# ggml-org/llama.cpp v1.2.0
+LLAMA_COMMIT = "7b923e60af99239b876f33c192b736623ab573cf"
+
+http_archive(
+    name = "llama_cpp",
+    build_file = "//third_party/llama_cpp:llama_cpp.BUILD.bazel",
+    sha256 = "f9de435f3b356d0be32198a3db551c100dcf2f6a4c85afb9c0f69a986a422fc0",
+    strip_prefix = "llama.cpp-" + LLAMA_COMMIT,
+    urls = ["https://github.com/ggml-org/llama.cpp/archive/" + LLAMA_COMMIT + ".tar.gz"],
+)
+
+# Qwen3 0.6B Q8_0, for tests.
+http_file(
+    name = "qwen3_0_6b",
+    downloaded_file_path = "qwen3-0.6b-q8_0.gguf",
+    sha256 = "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+    urls = ["https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf"],
+)

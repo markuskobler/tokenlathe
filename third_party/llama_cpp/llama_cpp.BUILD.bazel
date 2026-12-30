@@ -1,0 +1,239 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:objc_library.bzl", "objc_library")
+load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("@tokenlathe//third_party/llama_cpp:generated/sources.bzl", "GGML_BASE_SRCS", "GGML_CPU_ARM_SRCS", "GGML_CPU_SRCS", "GGML_CPU_X86_SRCS", "GGML_METAL_SRCS", "GGML_SRCS", "LLAMA_SRCS")
+
+config_setting(
+    name = "macos",
+    constraint_values = ["@platforms//os:macos"],
+)
+
+config_setting(
+    name = "linux",
+    constraint_values = ["@platforms//os:linux"],
+)
+
+config_setting(
+    name = "linux_aarch64",
+    constraint_values = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:linux",
+    ],
+)
+
+# Inference at -O0 is many times slower, so optimize whatever the compilation mode.
+COPTS = [
+    "-O3",
+    "-DNDEBUG",
+    "-Wno-unused-function",
+]
+
+CXXOPTS = ["-std=c++17"]
+
+# GGML picks its CPU kernels at compile time, and compilers for ARM Linux leave these
+# instructions out by default. They need a Cortex-A75, Neoverse N1 or later.
+LINUX_ARM_COPTS = ["-march=armv8.2-a+dotprod+fp16"]
+
+# Upstream's defaults for a portable x86 build: Intel Haswell, AMD Excavator or later.
+X86_COPTS = [
+    "-msse4.2",
+    "-mf16c",
+    "-mfma",
+    "-mbmi2",
+    "-mavx",
+    "-mavx2",
+]
+
+cc_library(
+    name = "ggml-base",
+    srcs = GGML_BASE_SRCS + ["ggml/src/ggml-cpu/ggml-cpu-impl.h"],
+    hdrs = glob([
+        "ggml/include/*.h",
+        "ggml/src/*.h",
+    ]),
+    copts = COPTS,
+    cxxopts = CXXOPTS,
+    defines = select({
+        ":linux": ["_GNU_SOURCE"],
+        "//conditions:default": [],
+    }),
+    implementation_deps = ["@tokenlathe//third_party/llama_cpp:version_headers"],
+    includes = [
+        "ggml/include",
+        "ggml/src",
+    ],
+    linkopts = select({
+        ":linux": [
+            "-ldl",
+            "-pthread",
+            "-lm",
+        ],
+        "//conditions:default": [],
+    }),
+    linkstatic = True,
+)
+
+cc_library(
+    name = "ggml-cpu",
+    srcs = GGML_CPU_SRCS + glob(["ggml/src/ggml-cpu/**/*.h"]) + select(
+        {
+            "@platforms//cpu:aarch64": GGML_CPU_ARM_SRCS,
+            "@platforms//cpu:x86_64": GGML_CPU_X86_SRCS,
+        },
+        no_match_error = "llama_cpp has no source list for this CPU. Add one in crates/xtask.",
+    ),
+    copts = COPTS + select({
+        ":linux_aarch64": LINUX_ARM_COPTS,
+        "@platforms//cpu:x86_64": X86_COPTS,
+        "//conditions:default": [],
+    }),
+    cxxopts = CXXOPTS,
+    includes = ["ggml/src/ggml-cpu"],
+    linkopts = select({
+        ":macos": [
+            "-framework",
+            "Accelerate",
+        ],
+        "//conditions:default": [],
+    }),
+    linkstatic = True,
+    local_defines = [
+        "GGML_USE_CPU_REPACK",
+        "GGML_USE_LLAMAFILE",
+    ] + select({
+        ":macos": [
+            "GGML_USE_ACCELERATE",
+            "ACCELERATE_NEW_LAPACK",
+            "ACCELERATE_LAPACK_ILP64",
+        ],
+        "//conditions:default": [],
+    }),
+    deps = [":ggml-base"],
+)
+
+cc_library(
+    name = "ggml",
+    srcs = GGML_SRCS,
+    copts = COPTS,
+    cxxopts = CXXOPTS,
+    implementation_deps = [":ggml-cpu"] + select({
+        "@tokenlathe//third_party/llama_cpp:cuda_enabled": [":ggml-cuda"],
+        "//conditions:default": [],
+    }) + select({
+        "@tokenlathe//third_party/llama_cpp:metal_enabled": [":ggml-metal"],
+        "//conditions:default": [],
+    }),
+    linkstatic = True,
+    local_defines = ["GGML_USE_CPU"] + select({
+        "@tokenlathe//third_party/llama_cpp:cuda_enabled": ["GGML_USE_CUDA"],
+        "//conditions:default": [],
+    }) + select({
+        "@tokenlathe//third_party/llama_cpp:metal_enabled": ["GGML_USE_METAL"],
+        "//conditions:default": [],
+    }),
+    deps = [":ggml-base"],
+)
+
+cc_library(
+    name = "llama",
+    srcs = LLAMA_SRCS + glob([
+        "src/models/*.cpp",
+        "src/**/*.h",
+    ]),
+    hdrs = ["include/llama.h"],
+    copts = COPTS,
+    cxxopts = CXXOPTS,
+    implementation_deps = ["@tokenlathe//third_party/llama_cpp:version_headers"],
+    includes = [
+        "include",
+        "src",
+    ],
+    linkstatic = True,
+    visibility = ["//visibility:public"],
+    deps = [":ggml"],
+)
+
+genrule(
+    name = "embed_metal",
+    srcs = glob(["ggml/src/ggml-metal/kernels/*"]) + [
+        "ggml/src/ggml-common.h",
+        "ggml/src/ggml-metal/ggml-metal-impl.h",
+    ],
+    outs = ["ggml-metal-embed.s"],
+    cmd = "$(execpath @tokenlathe//third_party/llama_cpp:embed_metal.sh) $(execpath ggml/src/ggml-metal/kernels/common.h) > $@",
+    target_compatible_with = ["@platforms//os:macos"],
+    tools = ["@tokenlathe//third_party/llama_cpp:embed_metal.sh"],
+)
+
+objc_library(
+    name = "ggml-metal",
+    srcs = [src for src in GGML_METAL_SRCS if src.endswith(".cpp")] + [":embed_metal"],
+    hdrs = glob(["ggml/src/ggml-metal/*.h"]),
+    copts = COPTS + ["-DGGML_METAL_EMBED_LIBRARY=1"],
+    non_arc_srcs = [src for src in GGML_METAL_SRCS if src.endswith(".m")],
+    sdk_frameworks = [
+        "Foundation",
+        "Metal",
+        "MetalKit",
+    ],
+    target_compatible_with = ["@platforms//os:macos"],
+    deps = [":ggml-base"],
+)
+
+# KV cache formats with FlashAttention support. These choose which CUDA files are compiled.
+# fattn.cu dispatches over all K/V pairs, even when only the default
+# combinations have compiled template instances.
+FA_TYPES = [
+    "q4_0",
+    "q4_1",
+    "q5_0",
+    "q5_1",
+    "q8_0",
+    "bf16",
+    "f16",
+    "f8_e4m3",
+]
+
+FA_PAIRS = [
+    "q4_0-q4_0",
+    "q8_0-q8_0",
+    "f16-f16",
+    "bf16-bf16",
+    "f8_e4m3-f8_e4m3",
+]
+
+cuda_library(
+    name = "ggml-cuda",
+    srcs = glob([
+        "ggml/src/ggml-cuda/*.cu",
+        "ggml/src/ggml-cuda/template-instances/mmf*.cu",
+        "ggml/src/ggml-cuda/template-instances/mmq*.cu",
+    ] + [
+        "ggml/src/ggml-cuda/template-instances/fattn-*-instance-" + pair + "*.cu"
+        for pair in FA_PAIRS
+    ]),
+    hdrs = glob(["ggml/src/ggml-cuda/*.cuh"]) + ["ggml/src/ggml-cuda/vendors/cuda.h"],
+    copts = [
+        "--std=c++17",
+        "--use_fast_math",
+        "--extended-lambda",
+    ],
+    local_defines = [
+        "GGML_CUDA_USE_GRAPHS",
+        'GGML_CUDA_FA_QUANTS="' + ",".join(FA_PAIRS) + '"',
+    ] + [
+        "GGML_CUDA_FA_{}_{}={}".format(
+            k.upper(),
+            v.upper(),
+            1 if k + "-" + v in FA_PAIRS else 0,
+        )
+        for k in FA_TYPES
+        for v in FA_TYPES
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":ggml-base",
+        "@cuda",
+        "@cuda//:cublas",
+    ],
+)

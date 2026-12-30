@@ -1,0 +1,17 @@
+load("@crates//:defs.bzl", "all_crate_deps", "crate_edition")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+rust_binary(
+    name = "xtask",
+    srcs = ["src/main.rs"],
+    edition = crate_edition(),
+    lint_config = ":lints",
+    deps = all_crate_deps(normal = True),
+)
